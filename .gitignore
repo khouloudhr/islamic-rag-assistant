@@ -226,3 +226,5 @@ data/passages.jsonl
 .venv/
 data/tokens.jsonl
 data/index.json
+data/embeddings.npy
+data/embedding_ids.json
