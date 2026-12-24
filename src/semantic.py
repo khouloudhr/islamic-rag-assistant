@@ -31,11 +31,11 @@ def dense(query, top=10, same_language=True):
     return [(IDS[i], float(scores[i])) for i in best]
 
 
-def hybrid(query, top=10, k=60, depth=100):
+def hybrid(query, top=10, k=60, depth=100, same_language=True):
     """Reciprocal Rank Fusion: score = sum of 1 / (k + rank) over both lists."""
     fused = defaultdict(float)
     for results in (ranked(query, top=depth, method="bm25"),
-                    dense(query, top=depth)):
+                    dense(query, top=depth, same_language=same_language)):
         for rank, (d, _) in enumerate(results, start=1):
             fused[d] += 1 / (k + rank)
     return sorted(fused.items(), key=lambda x: (-x[1], x[0]))[:top]
