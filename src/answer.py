@@ -2,6 +2,7 @@
 import os
 import re
 import time
+from collections import defaultdict
 
 from google import genai
 from google.genai import types
@@ -26,31 +27,63 @@ Rules:
 9. For a broad question such as a definition, if no passage gives a direct answer, say so in one sentence, then briefly say what the closest passages are about, with their context."""
 
 
+REWRITE = """Write 3 short search queries to find passages that answer the question below.
+The collection contains: the Quran (Arabic), Sahih al-Bukhari and Sahih Muslim (Arabic and English), and the Prophet's biography by Ibn Hisham (Arabic).
+Use the vocabulary that the sources themselves would use (classical Arabic words, names, English translation words).
+Write one query in Arabic, one in English, and one in the language of the question.
+Output only the 3 queries, one per line, with no numbering and no explanation.
+
+Question: """
+
+
 def build_prompt(question, passages):
     blocks = [f"[{n}] ({DOCS[d]['source']})\n{DOCS[d]['text'][:MAX_CHARS]}"
               for n, d in enumerate(passages, start=1)]
     return "Passages:\n\n" + "\n\n".join(blocks) + f"\n\nQuestion: {question}"
 
 
-def ask(question):
-    """Returns (answer text, list of (number, passage id, source))."""
-    passages = [d for d, _ in hybrid(question, top=TOP_K, same_language=False)]
+def generate(contents, config):
+    """One Gemini call; waits and retries when the service is busy."""
     client = genai.Client()  # reads GEMINI_API_KEY from the environment
-    config = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.2)
     delays = [10, 20, 40, 60]  # seconds to wait before each retry
     for attempt in range(len(delays) + 1):
         try:
-            response = client.models.generate_content(
-                model=MODEL, contents=build_prompt(question, passages), config=config)
-            break
+            return client.models.generate_content(
+                model=MODEL, contents=contents, config=config).text
         except Exception as error:
             busy = any(code in str(error) for code in ("429", "500", "503"))
             if not busy or attempt == len(delays):
                 raise
             print(f"  (Gemini is busy, retrying in {delays[attempt]} s...)")
             time.sleep(delays[attempt])
+
+
+def rewrite(question):
+    """Alternative search queries; if this fails, we just use the question."""
+    try:
+        lines = generate(REWRITE + question, types.GenerateContentConfig(temperature=0.3))
+        return [l.strip(" -*\t") for l in lines.splitlines() if l.strip()][:3]
+    except Exception:
+        return []
+
+
+def retrieve(question):
+    """Fuse hybrid results of the question and its rewrites (reciprocal rank fusion)."""
+    fused = defaultdict(float)
+    for query in [question] + rewrite(question):
+        for rank, (d, _) in enumerate(hybrid(query, top=20, same_language=False), start=1):
+            fused[d] += 1 / (60 + rank)
+    best = sorted(fused.items(), key=lambda x: (-x[1], x[0]))[:TOP_K]
+    return [d for d, _ in best]
+
+
+def ask(question):
+    """Returns (answer text, list of (number, passage id, source))."""
+    passages = retrieve(question)
+    config = types.GenerateContentConfig(system_instruction=SYSTEM, temperature=0.2)
+    answer = generate(build_prompt(question, passages), config)
     sources = [(n, d, DOCS[d]["source"]) for n, d in enumerate(passages, start=1)]
-    return response.text, sources
+    return answer, sources
 
 
 def main():
