@@ -86,6 +86,12 @@ def ask(question):
     return answer, sources
 
 
+def cited_numbers(answer):
+    """Passage numbers used in the answer: handles [1], [1], [2] and [1, 2, 3]."""
+    return {int(n) for group in re.findall(r"\[([\d,\s]+)\]", answer)
+            for n in re.findall(r"\d+", group)}
+
+
 def main():
     print("Ask a question in English or Arabic. Empty line to quit.")
     while question := input("\nQuestion> ").strip():
@@ -95,9 +101,7 @@ def main():
             print("\nGemini did not answer:", str(error)[:200])
             print("Wait a minute and ask again, or set another model with GEMINI_MODEL.")
             continue
-        # handles [1], [1], [2] and also [1, 2, 3]
-        cited = {int(n) for group in re.findall(r"\[([\d,\s]+)\]", answer)
-                 for n in re.findall(r"\d+", group)}
+        cited = cited_numbers(answer)
         print("\n" + answer + "\n\nSources:")
         for n, doc_id, source in sources:
             if n in cited:
